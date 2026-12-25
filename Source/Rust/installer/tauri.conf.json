@@ -1,0 +1,52 @@
+{
+  "productName": "RTX Screen Enhancer Setup",
+  "version": "0.10.0",
+  "identifier": "com.predskazatel.rtxscreen.setup",
+  "build": {
+    "frontendDist": "ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "RTX Screen Enhancer · Установка",
+        "visible": false,
+        "width": 992,
+        "height": 658,
+        "minWidth": 670,
+        "minHeight": 490,
+        "center": true,
+        "resizable": true,
+        "maximizable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'",
+      "capabilities": [
+        {
+          "identifier": "setup",
+          "windows": [
+            "main"
+          ],
+          "permissions": [
+            "core:default",
+            "core:window:allow-start-dragging",
+            "core:window:allow-close",
+            "core:window:allow-minimize",
+            "core:window:allow-show"
+          ]
+        }
+      ]
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": [
+      "icons/screen.ico"
+    ]
+  }
+}

@@ -42,12 +42,14 @@ type Create = unsafe extern "C" fn(
     *mut c_void,
     HWND,
     &Parameters,
+    i32,
     *const u16,
     *const u16,
     *mut c_char,
     usize,
 ) -> *mut c_void;
 type Submit = unsafe extern "C" fn(*mut c_void, *mut c_void, i64, i64, *mut c_char, usize) -> i32;
+type SetHdrPeak = unsafe extern "C" fn(*mut c_void, i32);
 type Destroy = unsafe extern "C" fn(*mut c_void);
 
 pub struct EngineApi {
@@ -55,16 +57,14 @@ pub struct EngineApi {
     device: CreateDevice,
     create: Create,
     submit: Submit,
+    set_hdr_peak: SetHdrPeak,
     destroy: Destroy,
     sdk: PathBuf,
 }
 
 impl EngineApi {
     pub fn load(program: &Path) -> Result<Self, String> {
-        let default_sdk = program
-            .join("..")
-            .join("Dependencies")
-            .join("NVIDIA-VideoFX");
+        let default_sdk = crate::desktop::dependencies(program).join("NVIDIA-VideoFX");
         let sdk = if default_sdk.join("bin/NVVideoEffects.dll").is_file() {
             default_sdk
         } else {
@@ -72,9 +72,6 @@ impl EngineApi {
                 .map(PathBuf::from)
                 .unwrap_or(default_sdk)
         };
-        if !sdk.join("bin/NVVideoEffects.dll").is_file() {
-            return Err("Не найден NVIDIA Video Effects SDK. Распакуйте папки Program и Dependencies рядом.".into());
-        }
         let dll = program.join("Panevanta.Native.dll");
         unsafe {
             let library = Library::load_with_flags(
@@ -89,10 +86,13 @@ impl EngineApi {
                         .map_err(|error| error.to_string())
                 }
             }
+            let engine_upgrade =
+                |_| "Обновите приложение и модуль обработки видео из одной сборки.".to_owned();
             Ok(Self {
                 device: symbol(&library, b"PaneCreateCaptureDevice\0")?,
-                create: symbol(&library, b"PaneCreate\0")?,
+                create: symbol(&library, b"PaneCreateCalibrated\0").map_err(engine_upgrade)?,
                 submit: symbol(&library, b"PaneSubmit\0")?,
+                set_hdr_peak: symbol(&library, b"PaneSetHdrPeak\0").map_err(engine_upgrade)?,
                 destroy: symbol(&library, b"PaneDestroy\0")?,
                 _library: library,
                 sdk,
@@ -115,8 +115,12 @@ impl EngineApi {
         texture: &ID3D11Texture2D,
         hwnd: HWND,
         settings: &Parameters,
+        source_hdr: bool,
         log: &Path,
     ) -> Result<Engine<'_>, String> {
+        if settings.factor > 1 && !self.sdk.join("bin/NVVideoEffects.dll").is_file() {
+            return Err("Для генерации кадров нужен NVIDIA Video Effects SDK. Распакуйте архив вместе с папкой Dependencies.".into());
+        }
         let sdk = wide(&self.sdk);
         let log = wide(log);
         let mut error = [0; 2048];
@@ -125,6 +129,7 @@ impl EngineApi {
                 texture.as_raw(),
                 hwnd,
                 settings,
+                source_hdr.into(),
                 sdk.as_ptr(),
                 log.as_ptr(),
                 error.as_mut_ptr(),
@@ -144,6 +149,65 @@ pub struct Engine<'a> {
 }
 
 impl Engine<'_> {
+    pub fn motion(&self, texture:&ID3D11Texture2D)->bool{
+        type Motion=unsafe extern "C" fn(*mut c_void,*mut c_void)->i32;
+        unsafe{self.api._library.get::<Motion>(b"PaneMotion\0").map(|f| f(self.handle,texture.as_raw())!=0).unwrap_or(true)}
+    }
+    pub fn changed(&self, texture: &ID3D11Texture2D) -> bool {
+        type Changed = unsafe extern "C" fn(*mut c_void, *mut c_void) -> i32;
+        // Fail open. A comparison failure must never freeze the video.
+        unsafe { self.api._library.get::<Changed>(b"PaneChanged\0")
+            .map(|f| f(self.handle, texture.as_raw()) != 0).unwrap_or(true) }
+    }
+    pub fn file_frame(
+        &self,
+        input: Option<&ID3D11Texture2D>,
+        count: i32,
+        index: i32,
+        size: (u32, u32),
+        out: &mut [u8],
+    ) -> Result<(), String> {
+        type Read = unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            i32,
+            i32,
+            u32,
+            u32,
+            *mut u8,
+            usize,
+            *mut c_char,
+            usize,
+        ) -> i32;
+        let mut error = [0; 2048];
+        unsafe {
+            let read = self
+                .api
+                ._library
+                .get::<Read>(b"PaneFileFrame\0")
+                .map_err(|e| e.to_string())?;
+            if read(
+                self.handle,
+                input.map_or(std::ptr::null_mut(), |t| t.as_raw()),
+                count,
+                index,
+                size.0,
+                size.1,
+                out.as_mut_ptr(),
+                out.len(),
+                error.as_mut_ptr(),
+                error.len(),
+            ) == 0
+            {
+                return Err(engine_error(&error));
+            }
+        }
+        Ok(())
+    }
+    pub fn set_hdr_peak(&self, peak: i32) {
+        unsafe { (self.api.set_hdr_peak)(self.handle, peak) }
+    }
+
     pub fn submit(
         &self,
         texture: Option<&ID3D11Texture2D>,
@@ -188,7 +252,7 @@ fn wide(path: &Path) -> Vec<u16> {
 fn engine_error(error: &[c_char]) -> String {
     let message = unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy();
     if message.is_empty() {
-        "Ошибка движка Panevanta.".into()
+        "Ошибка модуля обработки видео.".into()
     } else {
         message.into_owned()
     }

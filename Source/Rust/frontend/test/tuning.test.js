@@ -21,7 +21,9 @@ function fixture(fps, hz = 180) {
         active = null;
       } else if (command === "status") {
         return active
-          ? { phase: "running", overlay: true, presentFps: fps(active), captureFps: 30, latencyMs: 35, hz, input: 30 }
+          ? { phase: "running", overlay: true, presentFps: fps(active), captureFps: 30, latencyMs: 35,
+            hz, input: active.input, factor: active.multiplier, displayHdr: true, hdrOutput: true,
+            rtxHdrActive: true, hdrPeakNits: 500 }
           : { phase: "idle" };
       }
     },

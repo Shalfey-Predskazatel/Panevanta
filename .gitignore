@@ -23,3 +23,5 @@ vault/
 !.env.example
 README.md.new
 README.md.publish
+
+!/Source/Rust/release/

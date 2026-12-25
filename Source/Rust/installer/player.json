@@ -1,0 +1,28 @@
+{
+  "productName": "RTX Video Player Setup",
+  "identifier": "com.predskazatel.rtxplayer.setup",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "RTX Video Player · Установка",
+        "visible": false,
+        "width": 992,
+        "height": 658,
+        "minWidth": 670,
+        "minHeight": 490,
+        "center": true,
+        "resizable": true,
+        "maximizable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false
+      }
+    ]
+  },
+  "bundle": {
+    "icon": [
+      "icons/player.ico"
+    ]
+  }
+}

@@ -1,0 +1,5 @@
+/target/
+/gen/
+/icons/
+/ui/*.png
+/ui/*.woff2

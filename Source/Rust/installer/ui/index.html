@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Установка RTX</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="setup.js" defer></script>
+</head>
+<body>
+<div class="shell">
+  <div class="orb orb-a"></div><div class="orb orb-b"></div>
+  <header data-tauri-drag-region>
+    <img class="brand" alt="" draggable="false">
+    <div class="name"><strong id="product"></strong><small id="brandline"></small></div>
+    <nav>
+      <button id="theme"></button>
+      <button id="locale">RU</button>
+      <button id="sound"></button>
+      <button id="motion" data-icon="waves"></button>
+      <i></i>
+      <button id="minimize" data-icon="minus"></button>
+      <button id="close" data-icon="close"></button>
+    </nav>
+  </header>
+  <main>
+    <article>
+      <div class="eyebrow"><i></i><span id="platform"></span></div>
+      <h1 id="headline"></h1>
+      <p id="intro"></p>
+      <div class="feature"><div class="badge" id="firstIcon"></div><span id="first"></span></div>
+      <div class="feature"><div class="badge" id="secondIcon"></div><span id="second"></span></div>
+    </article>
+    <section>
+      <div class="orbit"><img class="brand" alt="" draggable="false"><b><i></i><i></i><i></i></b></div>
+      <small id="step"></small>
+      <div class="body" aria-live="polite">
+        <h2 id="heading"></h2>
+        <p id="hint"></p>
+        <div id="options">
+          <label id="path-label" for="path"></label>
+          <div class="location"><input id="path" spellcheck="false" autocomplete="off"><button id="browse" data-icon="folder"></button></div>
+          <label id="checkline"><input id="desktop" type="checkbox" checked><span class="check" data-icon="check"></span><span id="linkLabel"></span></label>
+        </div>
+        <div id="progress" hidden>
+          <div class="number"><span id="phase"></span><strong id="percent">0%</strong></div>
+          <div class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div></div></div>
+          <div class="number units"><span id="bytes"></span><span id="total"></span></div>
+        </div>
+        <div class="message" role="alert" id="warning" hidden></div>
+      </div>
+      <footer><button id="back"></button><button id="go" class="primary"></button></footer>
+    </section>
+  </main>
+  <div class="bottom"><span id="space"></span><span id="version"></span></div>
+</div>
+</body>
+</html>
