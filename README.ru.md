@@ -2,7 +2,7 @@
 
 # Panevanta
 
-[English](README.md) · **Русский**
+[English](README.md) · **Русский** · [Поддержать на Boosty](https://boosty.to/shalfey_predskazatel)
 
 **Panevanta 0.9.7 — portable-приложение для Windows, которое добавляет эффекты NVIDIA RTX выбранному окну или экрану.**
 
