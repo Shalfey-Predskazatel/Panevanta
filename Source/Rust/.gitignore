@@ -2,7 +2,3 @@
 /gen/
 /ui/
 /frontend/node_modules/
-
-/player/gen/
-/player/target/
-/player/ui/player.js

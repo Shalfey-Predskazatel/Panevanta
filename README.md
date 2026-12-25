@@ -1,52 +1,32 @@
-![RTX Screen Enhancer and RTX Video Player](assets/social-preview.jpg)
+![Panevanta by Shalfey Predskazatel](assets/social-preview.png)
 
-# RTX Screen Enhancer & RTX Video Player
+# Panevanta
 
-**English** · [Русский](README.ru.md) · [What's new in 0.10.0](docs/RELEASE-NOTES-0.10.0.md) · [Support on Boosty](https://boosty.to/shalfey_predskazatel)
+**English** · [Русский](README.ru.md)
 
-Choose **RTX Screen Enhancer** to enhance a window or monitor, or to export photos and videos. Choose **RTX Video Player** to open a movie, pick a soundtrack and watch the original or switch on RTX effects during playback.
+**Panevanta 0.9.7 is a portable Windows app that adds NVIDIA RTX video effects to a selected window or display.**
 
-Both apps run independently on Windows 10 and 11 x64. The repository keeps its **Panevanta** address so existing bookmarks and issue links still work.
+[Download for Windows x64](https://github.com/Shalfey-Predskazatel/Panevanta/releases/download/v0.9.7/Panevanta-0.9.7-Portable-win-x64.zip) · [Source code](Source/) · [Source archive](https://github.com/Shalfey-Predskazatel/Panevanta/releases/download/v0.9.7/Panevanta-0.9.7-Source.zip) · [Release notes and SHA-256](https://github.com/Shalfey-Predskazatel/Panevanta/releases/tag/v0.9.7)
 
-## Download for Windows x64
+Panevanta captures a selected window or display, processes its image, and presents it in an overlay. Streamer mode can send the processed output to a separate window for OBS. The source application remains responsible for video decoding and audio.
 
-[Published releases](https://github.com/Shalfey-Predskazatel/Panevanta/releases) · [0.10.0 source](Source/Rust/)
+- NVIDIA Video Frame Generation, RTX Video Super Resolution, and RTX Video HDR.
+- DLSS 5 Neural Rendering with selectable styles, processing sizes, and passes.
+- Streamer output for OBS, automatic frame-rate tuning, and a compact control panel.
+- Windows Graphics Capture with a native Direct3D 11 and CUDA processing engine.
 
-Version 0.10.0 source is available here. The installers and portable ZIPs will appear in Releases once uploaded.
+Extract the complete portable ZIP and run `Program/Panevanta.exe`. Select a window or display and enable RTX. The default shortcut is **Shift + Alt + S**. The release archive contains the runtime files, third-party notices, and Russian quick-start guide.
 
-## RTX Screen Enhancer
+The NVIDIA effects require a compatible RTX GPU and GeForce driver. Features and measured frame rates depend on the source, display, driver, and selected settings.
 
-![Window capture, RTX effects, session status and export controls](assets/screen.webp)
+## Source and build
 
-Select a display or application window and press **Shift + Alt + S** to start or stop processing. The source app keeps playing the audio. Streamer mode provides a separate processed output for OBS. Use the tray controls or compact panel to adjust effects while watching.
+The 0.9.7 application is in [Source/Rust](Source/Rust/). It uses Rust and Tauri with a React interface and the native GPU engine in [Source/Native](Source/Native/). The earlier managed application is retained in [Source/Panevanta](Source/Panevanta/). Build notes for the current Rust application are in [English](Source/Rust/README.md) and [Russian](Source/Rust/README.ru.md).
 
-- Combine Video Super Resolution, frame generation, RTX HDR and optional Neural Rendering on supported hardware.
-- Export individual photos or a video queue. Apply a template to the batch or adjust each file separately. Choose a resolution, codec and container. Pause a video export and resume its saved queue.
-- Check the estimated time as settings change. The estimate adapts to measured speed. Source motion, thermals and other GPU work can change the result.
-- Use the standard violet theme or monochrome glass, each with light and dark modes.
+The repository does not include the full offline toolchain or NVIDIA SDK payloads. Some rebuild steps require NVIDIA SDK components obtained under their applicable license. See [third-party notes](docs/third-party.md). The earlier .NET build procedure is marked as legacy in [Building](docs/building.md).
 
-## RTX Video Player
+## License
 
-![Player with playback controls and a separate video processing panel](assets/player.webp)
+Original Panevanta source code and build scripts are licensed under the [MIT License](LICENSE). The license does not cover product names, logos, artwork, or third-party components. See [third-party notes](docs/third-party.md) for component information.
 
-Open a file with **Ctrl + O**, drag it into the window or use **Ctrl + L** for a supported link. Playback runs inside the app via the included libmpv. A separate mpv installation is unnecessary.
-
-- Select available audio and subtitle tracks, change playback speed and adjust volume. Use the keyboard button for the shortcut list.
-- Fit the picture, crop to fill or set zoom. Switch between original playback and RTX processing, inspect statistics or pre-process a local video for buffered viewing.
-- Online quality options, tracks and episode lists depend on what the source provides. Some links, protected streams and sign-in-only videos may be unavailable.
-
-## Installation
-
-| RTX Screen Enhancer | RTX Video Player |
-|---|---|
-| ![Dark installer](assets/setup-screen.webp) | ![Light installer](assets/setup-player-light.webp) |
-
-Choose **Setup** for a per-user installation with Start menu integration and an optional desktop shortcut. Choose **Portable** to extract a full folder and run its named EXE directly. Keep the dependencies next to the executable. Unpack to a writable local folder before opening the application.
-
-The packages include the application runtimes, a WebView2 fallback, FFmpeg and the relevant player components. RTX effects require a compatible NVIDIA GPU and driver. HDR display output needs an HDR-capable monitor with HDR enabled in Windows. Feature availability varies by GPU and driver.
-
-[More screenshots](docs/gallery.md) · [How it works](docs/how-it-works.md) · [Build instructions](docs/building.md) · [Source](Source/Rust/) · [Third-party notices](Source/Rust/THIRD-PARTY.md)
-
-**Shalfey-Predskazatel** · [Boosty](https://boosty.to/shalfey_predskazatel)
-
-Original project code and build scripts are provided under the [MIT license](LICENSE). Branding, artwork, third-party binaries and models retain their respective rights. This independent project is unaffiliated with NVIDIA and Microsoft.
+Panevanta is an independent project and is not affiliated with or endorsed by NVIDIA or Microsoft. Product and company names identify compatible technologies.

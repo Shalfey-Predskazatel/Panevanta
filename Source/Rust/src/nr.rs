@@ -7,7 +7,6 @@ use std::{
     path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, TryRecvError},
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
 };
 use windows::{
     Win32::{
@@ -73,7 +72,7 @@ pub fn runtime(program: &Path) -> Option<PathBuf> {
     let local = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .map(|p| p.join("DLSS5-NR/runtime"));
-    let portable = Some(crate::desktop::dependencies(program).join("DLSS-NR"));
+    let portable = program.parent().map(|p| p.join("Dependencies/DLSS-NR"));
     [local, portable]
         .into_iter()
         .flatten()
@@ -125,7 +124,7 @@ mod tests {
     }
 }
 
-pub(crate) struct Pass {
+struct Pass {
     _library: Library,
     process: Process,
     destroy: Destroy,
@@ -141,102 +140,15 @@ pub(crate) struct Pass {
 unsafe impl Send for Pass {}
 
 type LoadResult = Result<Pass, String>;
-type LoadJob = ((u32, u32), Receiver<LoadResult>, JoinHandle<()>);
 
 #[derive(Default)]
 pub struct Live {
-    display_key: Option<(bool, u32)>,
     ready: Option<((u32, u32), Pass)>,
-    job: Option<LoadJob>,
+    job: Option<((u32, u32), Receiver<LoadResult>, JoinHandle<()>)>,
     failed: Option<((u32, u32), String)>,
-    history_dirty: bool,
-    disabled_since: Option<Instant>,
-    releasing: Option<JoinHandle<()>>,
 }
 
-pub const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
-
-#[cfg(test)]
-pub static RELEASES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-#[cfg(test)]
-pub static CREATIONS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
 impl Live {
-    // Only ask an idle source for a new frame when the pending GPU job
-    // can actually progress, including after a previous asynchronous release.
-    pub fn can_resume(&self) -> bool {
-        self.job.as_ref().is_none_or(|(_, _, worker)| worker.is_finished())
-            && self.releasing.as_ref().is_none_or(JoinHandle::is_finished)
-    }
-
-    // Keep the join handle on the long-lived capture worker. The next session
-    // can start rendering immediately but must not initialize a second NGX
-    // instance on a different D3D device until the previous one is gone.
-    pub fn discard_device(&mut self) {
-        self.display_key = None;
-        self.failed = None;
-        self.disabled_since = None;
-        self.release();
-    }
-
-    // A new renderer on the same capture device can keep the model, even if
-    // initialization is still in progress. Color conversion belongs to the model.
-    pub fn begin_session(&mut self, display: crate::win::Display) {
-        let key = (display.hdr, display.white.to_bits());
-        if self.display_key.replace(key).is_some_and(|previous| previous != key) {
-            self.failed = None;
-            self.release();
-        } else {
-            self.reset_history();
-        }
-    }
-
-    fn reset_history(&mut self) {
-        if std::mem::take(&mut self.history_dirty)
-            && let Some((_, pass)) = &self.ready
-            && let Some(reset) = pass.reset_history
-        {
-            unsafe { reset(pass.handle) };
-        }
-    }
-
-    // Run on the status tick so a paused source can also release its GPU resources.
-    pub fn maintain(&mut self, enabled: bool, now: Instant) {
-        if self.releasing.as_ref().is_some_and(JoinHandle::is_finished) {
-            let _ = self.releasing.take().unwrap().join();
-        }
-        if enabled || (self.ready.is_none() && self.job.is_none()) {
-            self.disabled_since = None;
-            return;
-        }
-        if now.duration_since(*self.disabled_since.get_or_insert(now)) < IDLE_TIMEOUT {
-            return;
-        }
-        self.disabled_since = None;
-        self.failed = None;
-        self.release();
-    }
-
-    fn release(&mut self) {
-        self.history_dirty = false;
-        if self.releasing.is_some() || (self.ready.is_none() && self.job.is_none()) {
-            return;
-        }
-        let ready = self.ready.take();
-        let job = self.job.take();
-        // Shutdown waits for GPU work. Keep it off the capture thread and serialize
-        // the next NGX initialization with completion of this one.
-        self.releasing = thread::Builder::new().name("Panevanta NR release".into()).spawn(move || {
-            drop(ready);
-            if let Some((_, receiver, worker)) = job {
-                drop(receiver);
-                let _ = worker.join();
-            }
-            #[cfg(test)]
-            RELEASES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        }).ok();
-    }
-
     pub fn frame(
         &mut self,
         program: &Path,
@@ -246,20 +158,6 @@ impl Live {
         enabled: bool,
         options: Options,
     ) -> Result<Option<ID3D11Texture2D>, String> {
-        if enabled {
-            self.disabled_since = None;
-        } else {
-            self.failed = None;
-        }
-        if self.releasing.as_ref().is_some_and(JoinHandle::is_finished) {
-            let _ = self.releasing.take().unwrap().join();
-        }
-        if self.releasing.is_some() {
-            if let Some((failed_size, error)) = &self.failed && *failed_size == size {
-                return Err(error.clone());
-            }
-            return Ok(None);
-        }
         if let Some((_, receiver, _)) = &self.job {
             let result = match receiver.try_recv() {
                 Ok(result) => Some(result),
@@ -278,7 +176,11 @@ impl Live {
             }
         }
         if !enabled {
-            self.reset_history();
+            if let Some((_, pass)) = &self.ready
+                && let Some(reset) = pass.reset_history
+            {
+                unsafe { reset(pass.handle) };
+            }
             self.failed = None;
             return Ok(None);
         }
@@ -292,13 +194,9 @@ impl Live {
             && *ready == size
         {
             return match pass.process(source, options) {
-                Ok(texture) => {
-                    self.history_dirty = true;
-                    Ok(Some(texture))
-                }
+                Ok(texture) => Ok(Some(texture)),
                 Err(error) => {
-                    // Destruction can block on a second GPU fence after a timeout.
-                    self.release();
+                    self.ready = None;
                     self.failed = Some((size, error.clone()));
                     Err(error)
                 }
@@ -306,7 +204,6 @@ impl Live {
         }
         if self.job.is_none() {
             let previous = self.ready.take();
-            self.history_dirty = false;
             let program = program.to_owned();
             let source = source.clone();
             let (sender, receiver) = mpsc::sync_channel(1);
@@ -328,9 +225,6 @@ impl Live {
 
 impl Drop for Live {
     fn drop(&mut self) {
-        if let Some(worker) = self.releasing.take() {
-            let _ = worker.join();
-        }
         if let Some((_, receiver, worker)) = self.job.take() {
             drop(receiver);
             let _ = worker.join();
@@ -339,11 +233,6 @@ impl Drop for Live {
 }
 
 impl Pass {
-    pub(crate) fn invalidate_history(&mut self) {
-        if let Some(reset) = self.reset_history {
-            unsafe { reset(self.handle) };
-        }
-    }
     pub fn new(
         program: &Path,
         source: &ID3D11Texture2D,
@@ -387,8 +276,6 @@ impl Pass {
             let resize = *library
                 .get::<Resize>(b"PaneNrResize\0")
                 .map_err(|e| e.to_string())?;
-            #[cfg(test)]
-            CREATIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let handle = create(
                 source.as_raw(),
                 size.0,
@@ -435,7 +322,7 @@ impl Pass {
         }
     }
 
-    pub(crate) fn process(
+    fn process(
         &mut self,
         source: &ID3D11Texture2D,
         options: Options,

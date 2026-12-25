@@ -105,29 +105,20 @@ float3 correction(float2 uv) {
     return (decode(enhanced.SampleLevel(linearSampler,uv,0).rgb)
            -decode(input.SampleLevel(linearSampler,uv,0).rgb))*max(1,white);
 }
-// Accumulate only the enhancement, never the subject's actual pixels.
-float localChange(float2 uv) {
- float3 d=abs(input.SampleLevel(linearSampler,uv,0).rgb-previousInput.SampleLevel(linearSampler,uv,0).rgb);
- return max(d.r,max(d.g,d.b));
-}
-float4 stabilize(Vertex v):SV_Target {
- float2 uv=v.uv;
- float3 raw=enhanced.SampleLevel(linearSampler,uv,0).rgb;
- if(useHistory<.5)return float4(raw,1);
- uint w,h; input.GetDimensions(w,h);
- float2 dx=float2(1.0/w,0),dy=float2(0,1.0/h);
- float edge=max(max(localChange(uv-dx),localChange(uv+dx)),max(localChange(uv-dy),localChange(uv+dy)));
- float motion=max(localChange(uv),edge*.65);
- float keep=.80*(1-smoothstep(.006,.055,motion));
- float3 base=input.SampleLevel(linearSampler,uv,0).rgb;
- float3 now=raw-base;
- float3 prior=previousEnhanced.SampleLevel(linearSampler,uv,0).rgb-previousInput.SampleLevel(linearSampler,uv,0).rgb;
- float3 limit=lerp(.28,.035,smoothstep(.005,.045,motion));
- return float4(saturate(raw+keep*clamp(prior-now,-limit,limit)),1);
-}
 float4 fromNr(Vertex v):SV_Target {
     float3 original=source.SampleLevel(linearSampler,v.uv,0).rgb;
     float3 delta=correction(v.uv);
+    // The previous frame contributes only its correction where the source color stayed still.
+    if(useHistory>0.5) {
+        float3 current=input.SampleLevel(linearSampler,v.uv,0).rgb;
+        float3 previous=previousInput.SampleLevel(linearSampler,v.uv,0).rgb;
+        float3 difference=abs(current-previous);
+        float amount=.45*(1-smoothstep(.008,.035,max(difference.r,max(difference.g,difference.b))));
+        if(amount>0) {
+            float3 old=(decode(previousEnhanced.SampleLevel(linearSampler,v.uv,0).rgb)-decode(previous))*max(1,white);
+            delta=lerp(delta,old,amount);
+        }
+    }
     float lower=hdr>0.5 ? -0.5 : 0;
     float upper=hdr>0.5 ? 125.0 : 1.0;
     if(detail<0.5) {
@@ -187,6 +178,7 @@ struct NrBridge {
     NrOptions options;
     ComPtr<ID3D11Device> dev11;
     ComPtr<ID3D11DeviceContext4> ctx;
+    ComPtr<ID3D11DeviceContext> drawContext;
     ComPtr<ID3D11Multithread> multithread;
     ComPtr<ID3D12Device> dev12;
     ComPtr<ID3D12CommandQueue> queue;
@@ -199,9 +191,7 @@ struct NrBridge {
     SharedImage input, output, velocity;
     ComPtr<ID3D12Resource> networkOutput;
     ComPtr<ID3D11Texture2D> composed, captureCopy, previousInput, previousOutput;
-    ComPtr<ID3D11RenderTargetView> inputRT, composeRT, stableRT;
-    ComPtr<ID3D11Texture2D> stable;
-    ComPtr<ID3D11ShaderResourceView> stableSR;
+    ComPtr<ID3D11RenderTargetView> inputRT, composeRT;
     ComPtr<ID3D11ShaderResourceView> inputSR, outputSR, captureView, previousInputSR, previousOutputSR;
     struct CaptureBinding {
         ID3D11Texture2D* texture{};
@@ -210,10 +200,9 @@ struct NrBridge {
     std::array<CaptureBinding, 2> bindings;
     size_t nextBinding{};
     ComPtr<ID3D11VertexShader> vs;
-    ComPtr<ID3D11PixelShader> encode, decode, filterNR;
+    ComPtr<ID3D11PixelShader> encode, decode;
     ComPtr<ID3D11SamplerState> sampler;
     ComPtr<ID3D11Buffer> constants;
-    int lastConstantState{-1};
     NVSDK_NGX_Parameter* params{};
     NVSDK_NGX_Handle* feature{};
     bool ngx{};
@@ -266,6 +255,7 @@ struct NrBridge {
         check(immediate.As(&ctx), "Query NR D3D11 fence context");
         check(ctx.As(&multithread), "Query NR D3D11 threading");
         multithread->SetMultithreadProtected(TRUE);
+        check(dev11->CreateDeferredContext(0,&drawContext), "Create NR deferred draw context");
         ComPtr<IDXGIDevice> dxgi;
         ComPtr<IDXGIAdapter> adapter;
         check(dev11.As(&dxgi), "Query NR DXGI device");
@@ -285,11 +275,9 @@ struct NrBridge {
         event.value = CreateEventW(nullptr,FALSE,FALSE,nullptr);
         if (!event.value) check(HRESULT_FROM_WIN32(GetLastError()), "Create NR synchronisation event");
 
-        static const auto vertex = compile("vs","vs_5_0");
-        static const auto toNr = compile("toNr","ps_5_0");
-        static const auto stableShader=compile("stabilize","ps_5_0");
-        check(dev11->CreatePixelShader(stableShader->GetBufferPointer(),stableShader->GetBufferSize(),nullptr,&filterNR),"Create NR stability shader");
-        static const auto fromNr = compile("fromNr","ps_5_0");
+        auto vertex = compile("vs","vs_5_0");
+        auto toNr = compile("toNr","ps_5_0");
+        auto fromNr = compile("fromNr","ps_5_0");
         check(dev11->CreateVertexShader(vertex->GetBufferPointer(),vertex->GetBufferSize(),nullptr,&vs),"Create NR vertex shader");
         check(dev11->CreatePixelShader(toNr->GetBufferPointer(),toNr->GetBufferSize(),nullptr,&encode),"Create NR encoding shader");
         check(dev11->CreatePixelShader(fromNr->GetBufferPointer(),fromNr->GetBufferSize(),nullptr,&decode),"Create NR decoding shader");
@@ -305,7 +293,6 @@ struct NrBridge {
         D3D11_SUBRESOURCE_DATA init{};
         init.pSysMem = values;
         check(dev11->CreateBuffer(&cb,&init,&constants),"Create NR shader options");
-        lastConstantState = details ? 1 : 0;
         D3D11_TEXTURE2D_DESC result{};
         D3D11_TEXTURE2D_DESC sourceDesc{};
         source->GetDesc(&sourceDesc);
@@ -335,11 +322,6 @@ struct NrBridge {
         input.d11->GetDesc(&history);
         history.BindFlags = D3D11_BIND_SHADER_RESOURCE;
         history.MiscFlags = 0;
-        auto desc=history;
-        desc.BindFlags |= D3D11_BIND_RENDER_TARGET;
-        check(dev11->CreateTexture2D(&desc,nullptr,stable.ReleaseAndGetAddressOf()),"Create stable NR image");
-        check(dev11->CreateShaderResourceView(stable.Get(),nullptr,stableSR.ReleaseAndGetAddressOf()),"Read stable NR image");
-        check(dev11->CreateRenderTargetView(stable.Get(),nullptr,stableRT.ReleaseAndGetAddressOf()),"Write stable NR image");
         check(dev11->CreateTexture2D(&history,nullptr,previousInput.ReleaseAndGetAddressOf()),"Create NR history input");
         check(dev11->CreateTexture2D(&history,nullptr,previousOutput.ReleaseAndGetAddressOf()),"Create NR history output");
         check(dev11->CreateShaderResourceView(previousInput.Get(),nullptr,previousInputSR.ReleaseAndGetAddressOf()),"Read NR history input");
@@ -377,29 +359,12 @@ struct NrBridge {
         setup_resolution();
     }
 
-    bool completed(UINT64 target) const {
-        const auto completed = fence12->GetCompletedValue();
-        if (completed == UINT64_MAX) {
-            check(dev12->GetDeviceRemovedReason(),"NR device removed");
-            throw std::runtime_error("Invalid DLSS NR fence value");
-        }
-        return completed >= target;
-    }
-
     void wait(UINT64 target) {
-        if (completed(target)) return;
+        const auto completed = fence12->GetCompletedValue();
+        if (completed == UINT64_MAX) check(dev12->GetDeviceRemovedReason(),"NR device removed");
+        if (completed >= target) return;
         check(fence12->SetEventOnCompletion(target,event.value),"Register NR fence event");
-        const ULONGLONG deadline = GetTickCount64() + 2500;
-        for (;;) {
-            const auto now = GetTickCount64();
-            const auto remaining = now < deadline ? DWORD(deadline - now) : 0;
-            const auto status = WaitForSingleObject(event.value,remaining);
-            if (status == WAIT_FAILED) check(HRESULT_FROM_WIN32(GetLastError()),"Wait for NR output");
-            // Never consume a stale auto-reset event as completion of this frame.
-            if (completed(target)) return;
-            if (!remaining || status != WAIT_OBJECT_0)
-                throw std::runtime_error("DLSS NR timed out waiting for the GPU");
-        }
+        if (WaitForSingleObject(event.value,2500) != WAIT_OBJECT_0) throw std::runtime_error("DLSS NR timed out waiting for the GPU");
     }
 
     void submit() {
@@ -475,12 +440,8 @@ struct NrBridge {
     ID3D11Texture2D* process(ID3D11Texture2D* source) {
         const auto now = GetTickCount64();
         const bool recent = lastHistoryTime && now - lastHistoryTime < 150;
-        const int constantState = (details ? 1 : 0) | (recent ? 2 : 0);
-        if (constantState != lastConstantState) {
-            const float values[4]{white,displayHdr ? 1.f : 0.f,details ? 1.f : 0.f,recent ? 1.f : 0.f};
-            ctx->UpdateSubresource(constants.Get(),0,nullptr,values,0,0);
-            lastConstantState = constantState;
-        }
+        const float values[4]{white,displayHdr ? 1.f : 0.f,details ? 1.f : 0.f,recent ? 1.f : 0.f};
+        ctx->UpdateSubresource(constants.Get(),0,nullptr,values,0,0);
         ID3D11ShaderResourceView* views[]{source_view(source),inputSR.Get(),outputSR.Get(),
                                          previousInputSR.Get(),previousOutputSR.Get()};
         draw(inputRT.Get(),encode.Get(),views,1,width,height);
@@ -508,11 +469,9 @@ struct NrBridge {
         submit();
         // Finish evaluation before exposing the texture. Do not stall a shared D3D11 queue on a failed NR command.
         wait(complete);
-        draw(stableRT.Get(),filterNR.Get(),views,5,width,height);
-        views[2]=stableSR.Get();
-        draw(composeRT.Get(),decode.Get(),views,3,sourceWidth,sourceHeight);
+        draw(composeRT.Get(),decode.Get(),views,5,sourceWidth,sourceHeight);
         ctx->CopyResource(previousInput.Get(),input.d11.Get());
-        ctx->CopyResource(previousOutput.Get(),stable.Get());
+        ctx->CopyResource(previousOutput.Get(),output.d11.Get());
         lastHistoryTime = now;
         return composed.Get();
     }

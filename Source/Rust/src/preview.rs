@@ -20,7 +20,7 @@ const SHOW: u32 = WM_APP + 1;
 const ASPECT: u32 = WM_APP + 2;
 const DESTROY: u32 = WM_APP + 3;
 const STYLE: WINDOW_STYLE = WS_OVERLAPPEDWINDOW;
-pub const TITLE: &str = "RTX Screen Enhancer — Вывод для стрима";
+pub const TITLE: &str = "Panevanta — Вывод для стрима";
 
 pub struct Preview {
     parent: usize,
